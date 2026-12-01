@@ -1,6 +1,6 @@
 """Offline, bounded-memory Silero VAD + CAM++ global speaker clustering.
 
-Windows installations use bundled models and dependencies; source checkouts can
+Desktop installations use bundled models and dependencies; source checkouts can
 reuse an existing environment. This process never downloads models, transcribes
 speech, or accesses an API.
 """
@@ -436,7 +436,8 @@ def main(argv=None):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from meeting_tool.runtime_paths import is_frozen, resource_path, speaker_root
     parser.add_argument("--speaker-root", type=Path,
-                        default=speaker_root() if is_frozen() else Path(r"D:\Project\3D-Speaker"))
+                        default=speaker_root() if is_frozen() or sys.platform == "darwin"
+                        else Path(r"D:\Project\3D-Speaker"))
     args = parser.parse_args(argv)
     try:
         if os.name == "nt":

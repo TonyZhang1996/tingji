@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import queue
 import subprocess
+import sys
 import threading
 from typing import Callable
 
@@ -20,8 +21,11 @@ DEFAULT_SPEAKER_ROOT = Path(r"D:\Project\3D-Speaker")
 def _configuration() -> tuple[Path, Path]:
     if is_frozen():
         return speaker_executable(), bundled_speaker_root()
-    return (Path(os.environ.get("MEETING_SPEAKER_PYTHON", str(DEFAULT_PYTHON))),
-            Path(os.environ.get("MEETING_SPEAKER_ROOT", str(DEFAULT_SPEAKER_ROOT))))
+    macos = sys.platform == "darwin"
+    python = sys.executable if macos else str(DEFAULT_PYTHON)
+    model_root = bundled_speaker_root() if macos else DEFAULT_SPEAKER_ROOT
+    return (Path(os.environ.get("MEETING_SPEAKER_PYTHON", python)),
+            Path(os.environ.get("MEETING_SPEAKER_ROOT", str(model_root))))
 
 
 def environment_status() -> tuple[bool, str]:

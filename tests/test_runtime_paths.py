@@ -18,12 +18,13 @@ from meeting_tool import audio, runtime_paths, speaker_backend
 class RuntimePathTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="tingji-runtime-")
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.install = self.root / "installed"
         self.resources = self.install / "_internal"
         self.profile = self.root / "clean-profile"
         self.resources.mkdir(parents=True)
         self.stack = ExitStack()
+        self.stack.enter_context(patch.object(sys, "platform", "win32"))
         self.stack.enter_context(patch.object(sys, "frozen", True, create=True))
         self.stack.enter_context(patch.object(sys, "_MEIPASS", str(self.resources), create=True))
         self.stack.enter_context(patch.object(sys, "executable", str(self.install / "Tingji.exe")))
@@ -46,6 +47,14 @@ class RuntimePathTests(unittest.TestCase):
         with patch.object(sys, "frozen", False):
             self.assertEqual(runtime_paths.resource_root(), Path(desktop.__file__).resolve().parent)
             self.assertEqual(runtime_paths.user_data_root(), runtime_paths.source_root())
+
+    def test_macos_bundle_uses_private_data_and_its_own_worker(self):
+        app_executable = self.install / "Tingji.app/Contents/MacOS/Tingji"
+        with patch.object(sys, "platform", "darwin"), patch.object(sys, "executable", str(app_executable)), \
+                patch.object(Path, "home", return_value=self.profile):
+            self.assertEqual(runtime_paths.user_data_root(), self.profile / "Library/Application Support/Tingji")
+            self.assertEqual(speaker_backend._configuration(), (
+                app_executable, self.resources / "models/3d-speaker"))
 
     def test_bundled_ffmpeg_never_uses_external_path(self):
         binary = self.resources / "bin" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
@@ -78,14 +87,14 @@ class RuntimePathTests(unittest.TestCase):
         self.assertIn("DEEPSEEK_API_KEY", os.environ)
 
     def test_worker_mode_never_opens_desktop_or_reads_settings(self):
-        with patch("meeting_tool.diarization_worker.main", return_value=7) as worker, patch.object(desktop, "MeetingController") as controller:
+        with patch("meeting_tool.diarization_worker.main", return_value=7) as worker, patch.object(desktop, "create_app_controller") as controller:
             self.assertEqual(desktop.main(["--speaker-worker", "--wav", "synthetic.wav"]), 7)
             worker.assert_called_once_with(["--wav", "synthetic.wav"])
             controller.assert_not_called()
 
     def test_explicit_self_check_does_not_construct_a_controller(self):
         report = self.root / "check.json"
-        with patch("meeting_tool.runtime_check.check_runtime", return_value=0) as check, patch.object(desktop, "MeetingController") as controller:
+        with patch("meeting_tool.runtime_check.check_runtime", return_value=0) as check, patch.object(desktop, "create_app_controller") as controller:
             self.assertEqual(desktop.main(["--self-check", str(report)]), 0)
             check.assert_called_once_with(report)
             controller.assert_not_called()

@@ -16,7 +16,8 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = {
     '.gitignore', '.gitattributes', 'README.md', 'README.en.md', 'app.py',
-    'desktop.py', 'requirements_desktop.txt', 'requirements_windows.txt', '启动工具.cmd', '启动工具.vbs',
+    'desktop.py', 'requirements_desktop.txt', 'requirements_macos.txt', 'requirements_mcp.txt', 'requirements_windows.txt',
+    '启动工具.cmd', '启动工具.vbs',
     '启动旧版界面.cmd', '启动旧版界面.vbs', '准备桌面环境.cmd',
 }
 WEB_FILES = {
@@ -30,6 +31,7 @@ SCREENSHOT_FILES = {
     'docs/screenshots/review.png',
 }
 BUILD_FILES = {
+    'scripts/macos/build_macos.py', 'scripts/macos/tingji.spec',
     'scripts/windows/README.md', 'scripts/windows/build_windows.py',
     'scripts/windows/prepare_vendor_manifest.py', 'scripts/windows/tingji.spec',
     'scripts/windows/tingji.iss',

@@ -1,7 +1,6 @@
-"""Current-Windows-user encrypted storage for one DeepSeek API key.
+"""System credential storage for one DeepSeek API key.
 
-Only DPAPI ciphertext is persisted. This module has no network behavior and does
-not offer a browser-facing method that returns a credential.
+Windows stores DPAPI ciphertext and macOS uses the current user's Keychain.
 """
 from __future__ import annotations
 
@@ -33,6 +32,66 @@ def validate_api_key(value: object) -> str:
     if not key or len(key) > MAX_KEY_LENGTH or any(not 33 <= ord(char) <= 126 for char in key):
         raise CredentialStoreError("请填写有效的 DeepSeek API Key，勿包含换行或空格。")
     return key
+
+
+class MacKeychainCredentialStore:
+    def __init__(self, service: str = "com.tonyzhang1996.tingji.deepseek"):
+        # Use Security.framework directly so credentials only cross the
+        # Python-to-Keychain boundary in memory.
+        import Security
+
+        self._security = Security
+        self._query = {
+            Security.kSecClass: Security.kSecClassGenericPassword,
+            Security.kSecAttrService: service,
+            Security.kSecAttrAccount: "DeepSeek",
+        }
+
+    @property
+    def supported(self) -> bool:
+        return True
+
+    def is_saved(self) -> bool:
+        security = self._security
+        status, _ = security.SecItemCopyMatching({
+            **self._query, security.kSecReturnAttributes: True,
+            security.kSecMatchLimit: security.kSecMatchLimitOne,
+        }, None)
+        return status == security.errSecSuccess
+
+    def load(self) -> str:
+        security = self._security
+        status, data = security.SecItemCopyMatching({
+            **self._query, security.kSecReturnData: True,
+            security.kSecMatchLimit: security.kSecMatchLimitOne,
+        }, None)
+        if status == security.errSecItemNotFound:
+            return ""
+        if status != security.errSecSuccess:
+            raise CredentialStoreError("无法读取钥匙串中的 API Key，请检查钥匙串访问权限后重试。")
+        try:
+            return validate_api_key(bytes(data).decode("utf-8"))
+        except (TypeError, ValueError):
+            raise CredentialStoreError("钥匙串中的 API Key 无法读取，请在设置中重新保存。") from None
+
+    def save(self, api_key: str) -> None:
+        security = self._security
+        attributes = {security.kSecValueData: validate_api_key(api_key).encode("utf-8")}
+        status = security.SecItemUpdate(self._query, attributes)
+        if status == security.errSecItemNotFound:
+            status, _ = security.SecItemAdd({
+                **self._query, **attributes, security.kSecAttrLabel: "听记 · DeepSeek API Key",
+            }, None)
+            if status == security.errSecDuplicateItem:
+                status = security.SecItemUpdate(self._query, attributes)
+        if status != security.errSecSuccess:
+            raise CredentialStoreError("无法将 API Key 保存到钥匙串，请检查钥匙串访问权限后重试。")
+
+    def clear(self) -> None:
+        security = self._security
+        status = security.SecItemDelete(self._query)
+        if status not in (security.errSecSuccess, security.errSecItemNotFound):
+            raise CredentialStoreError("无法清除钥匙串中的 API Key，请检查钥匙串访问权限后重试。")
 
 
 def default_credential_path(app_dir: Path) -> Path:

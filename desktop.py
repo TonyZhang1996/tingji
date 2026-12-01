@@ -8,9 +8,9 @@ import threading
 import time
 import webbrowser
 
-from meeting_tool.desktop_controller import MeetingController
+from meeting_tool.desktop_controller import create_app_controller
 from meeting_tool.desktop_server import DesktopServer
-from meeting_tool.runtime_paths import resource_path, user_data_root
+from meeting_tool.runtime_paths import resource_path
 from meeting_tool.version import __version__
 
 APP_DIR = Path(__file__).resolve().parent
@@ -25,6 +25,7 @@ def main(argv=None):
         return speaker_main(argv[1:])
     parser = argparse.ArgumentParser(description="DeepSeek 会议转写工作台")
     parser.add_argument("--browser", action="store_true", help="仅用于本机浏览器预览")
+    parser.add_argument("--mcp", action="store_true", help="通过标准输入输出提供本机 MCP 工具")
     parser.add_argument("--no-open", action="store_true", help="不自动打开预览浏览器")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--audio", type=Path)
@@ -33,9 +34,10 @@ def main(argv=None):
     if args.self_check is not None:
         from meeting_tool.runtime_check import check_runtime
         return check_runtime(args.self_check)
-    data_dir = user_data_root()
-    data_dir.mkdir(parents=True, exist_ok=True)
-    controller = MeetingController(data_dir)
+    if args.mcp:
+        from meeting_tool.mcp_server import main as mcp_main
+        return mcp_main()
+    controller = create_app_controller()
     if args.audio:
         controller.select_audio(args.audio)
     server = DesktopServer(controller, resource_path("web", "dist"), port=args.port).start()
@@ -56,9 +58,10 @@ def main(argv=None):
         import webview
     except ImportError:
         server.shutdown()
-        print("桌面界面环境尚未安装。请使用工具目录 .runtime\\Scripts\\pythonw.exe 启动 desktop.py。", file=sys.stderr)
+        print("桌面界面环境尚未安装。请按 README 安装桌面运行依赖后重试。", file=sys.stderr)
         return 1
-    if sys.platform == "win32":
+    windows = sys.platform == "win32"
+    if windows:
         # Give this app its own taskbar group instead of sharing pythonw's
         # cached identity and shortcut icons with unrelated Python programs.
         import ctypes
@@ -69,13 +72,14 @@ def main(argv=None):
         if result < 0:
             raise OSError(f"无法设置听记任务栏标识：0x{result & 0xffffffff:08X}")
     window = webview.create_window(f"听记 · 会议转写工作台 {__version__}", server.url, width=1280, height=720,
-                                   min_size=(980, 680), maximized=True,
+                                   min_size=(980, 680), maximized=windows,
                                    background_color="#f7f8fa", text_select=True)
-    def on_shown():
+    if windows:
         # Apply after the actual native first-show event, so launch show-state
         # hints cannot leave a tall restored window outside the working area.
-        window.maximize()
-    window.events.shown += on_shown
+        def on_shown():
+            window.maximize()
+        window.events.shown += on_shown
     def picker(kind):
         if kind == "audio":
             values = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
@@ -98,8 +102,8 @@ def main(argv=None):
         return True
     window.events.closing += on_closing
     try:
-        webview.start(gui="edgechromium", private_mode=True, debug=False,
-                      icon=str(APP_ICON))
+        webview.start(gui="cocoa" if sys.platform == "darwin" else "edgechromium", private_mode=True, debug=False,
+                      icon=str(APP_ICON) if windows else None)
     finally:
         controller.close()
         server.shutdown()

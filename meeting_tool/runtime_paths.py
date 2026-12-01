@@ -1,7 +1,7 @@
 """Separate immutable application resources from each user's private data.
 
-Source checkouts keep their existing layout. Installed builds never consult the
-developer's Python/model paths and never store private results beside the EXE.
+Windows source checkouts keep their existing layout. Installed builds use
+bundled resources and store private results in the user's data directory.
 """
 from __future__ import annotations
 
@@ -33,6 +33,8 @@ def resource_path(*parts: str) -> Path:
 
 
 def user_data_root() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Tingji"
     if not is_frozen():
         return source_root()
     local = os.environ.get("LOCALAPPDATA")
@@ -45,6 +47,8 @@ def speaker_root() -> Path:
 
 
 def speaker_executable() -> Path:
+    if sys.platform == "darwin":
+        return Path(sys.executable)
     # A console-subsystem helper supports the JSON progress pipe. The parent
     # starts it with CREATE_NO_WINDOW so no command window is shown to users.
     return install_root() / "TingjiSpeaker.exe"

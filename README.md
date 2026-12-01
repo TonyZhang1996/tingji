@@ -2,9 +2,9 @@
 
 **简体中文** · [English](README.en.md)
 
-支持 Windows 和 Android 的会议转写工具：导入录音，按人物整理文字，回听校对，再生成附带待办事项的会议总结。
+支持 Windows、macOS（Apple 芯片）和 Android 的会议转写工具。导入录音后，可以按人物整理文字、回听校对，再生成附带待办事项的会议总结。
 
-界面使用 React 和 shadcn/ui，Windows 由 pywebview 承载，Android 由 Kotlin 和系统 WebView 承载。人物分析在本地完成，文字转写与总结使用 DeepSeek API。
+界面使用 React 和 shadcn/ui，桌面版由 pywebview 承载，Android 由 Kotlin 和系统 WebView 承载。人物分析在本地完成，文字转写与总结使用 DeepSeek API。
 
 ## 38 秒认识听记
 
@@ -46,7 +46,7 @@ https://github.com/user-attachments/assets/5148c60d-25cf-4215-a14b-35efc48d28e6
 ## 功能
 
 - **长录音转写**：自动分段、逐段保存、恢复进度；成功片段不会因继续转写而重新提交。
-- **人声增强（Windows）**：新建转写时可开启，在本机减轻底噪并抬高较轻的声音。增强音频用于文字转写，人物分析和回听使用原始音频。
+- **人声增强（桌面版）**：新建转写时可开启，在本机减轻底噪并抬高较轻的声音。增强音频用于文字转写，人物分析和回听使用原始音频。
 - **人物校对**：整场统一人物编号，试听声音、填写姓名、修改文字或人物归属。
 - **历史管理**：在左侧任务旁点击删除，确认后清除该任务的转写、校对、总结和缓存，保留原始录音；处理过程中不可删除。
 - **录音回听与导出**：点击片段跳转播放，支持 TXT、Markdown、JSON、CSV 和片段时间轴。
@@ -78,7 +78,41 @@ Android 版本为 **2.3.0-android.4**，安装包包含 arm64-v8a 和 x86_64，�
 
 **安卓卸载会删除应用私有数据**，请先另外备份原录音，并导出需要保留的文字结果。Windows 版卸载保留本地数据的行为保持不变。
 
-### 从源码运行
+### macOS 本地构建
+
+在 Apple 芯片 Mac 上使用 arm64 版 Python 3.11，在仓库根目录运行以下命令。
+
+```sh
+python3.11 -m venv .runtime-macos
+.runtime-macos/bin/python -m pip install -r requirements_macos.txt
+.runtime-macos/bin/python scripts/macos/build_macos.py
+open work/macos/dist/Tingji.app
+```
+
+构建会下载并校验 FFmpeg 和 CAM++ 模型。生成的应用包含界面、Python 运行时和本地人物分析模型，可拖入「应用程序」。任务和转写结果默认保存在 `~/Library/Application Support/Tingji`。构建使用本地 ad hoc 签名。
+
+### 接入 Codex 等 MCP 客户端
+
+macOS 应用带有本机 stdio MCP 服务。把应用放入「应用程序」后，在终端注册 `tingji`，按实际应用文件名调整路径。
+
+```sh
+codex mcp add tingji -- "/Applications/Tingji.app/Contents/MacOS/Tingji" --mcp
+```
+
+其他支持本机 stdio 的客户端也可以把同一个可执行文件设为 `command`，将 `["--mcp"]` 设为 `args`。客户端按需启动服务。MCP 和桌面应用共用结果目录，单次任务的人物数与人声增强选项仅作用于该任务。
+
+| 用途 | MCP 工具 |
+| --- | --- |
+| 查询本机任务、进度和导出路径 | `list_jobs`、`get_job` |
+| 从本机录音离线分析人物 | `start_analysis` |
+| 开始或续传 DeepSeek 语音转写 | `start_transcription` |
+| 生成 DeepSeek 总结和待办 | `start_summary` |
+| 读取校对后的文字或已保存总结 | `read_transcript`、`read_summary` |
+| 暂停本连接启动的任务并保留进度 | `cancel_job` |
+
+启动处理后用返回的 `job_id` 查询进度。转写和生成总结使用听记「转写设置」中保存到钥匙串的 DeepSeek API Key。转写会发送音频片段，生成总结会发送转写文字，两项操作分别计费。已成功的转写片段会直接复用，上次结果不明的片段默认跳过。
+
+### 从源码运行（Windows）
 
 需要 Windows、Python 3.11、Microsoft Edge WebView2，以及可在 `PATH` 中找到的 `ffmpeg` 和 `ffprobe`。也可把 FFmpeg 程序放进项目的 `bin` 目录。
 
@@ -107,7 +141,7 @@ $env:MEETING_SPEAKER_ROOT = "D:\Models\3D-Speaker"
 
 选择录音 → 确认人数 → 分析人物并试听命名 → 填入 DeepSeek API Key 开始转写 → 回听校对 → AI 总结或导出。
 
-Android 2.3.0-android.4 和当前 Windows 源码可在转写设置里保存、更换或清除 API Key，每台设备需单独保存。Windows 源码使用当前用户的 DPAPI，Android 使用 Android Keystore 按设备加密。密文保存在本机，普通设置、日志、任务和导出不包含用户密钥。ASR 按上传音频计费，总结按文字量另行计费，具体以 [DeepSeek 官方说明](https://api-docs.deepseek.com/quick_start/pricing/)为准。结果不明的请求默认不自动重发，避免重复扣费。
+Android 2.3.0-android.4、macOS 和当前 Windows 源码可在转写设置里保存、更换或清除 API Key，每台设备需单独保存。Windows 源码使用当前用户的 DPAPI，macOS 使用系统钥匙串，Android 使用 Android Keystore 按设备加密。普通设置、日志、任务和导出不包含用户密钥。ASR 按上传音频计费，总结按文字量另行计费，具体以 [DeepSeek 官方说明](https://api-docs.deepseek.com/quick_start/pricing/)为准。结果不明的请求默认不自动重发，避免重复扣费。
 
 ## 隐私与识别边界
 

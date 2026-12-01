@@ -2,9 +2,9 @@
 
 [简体中文](README.md) · **English**
 
-A Windows and Android tool for meeting recordings: transcribe audio by speaker, listen back and correct the text, then generate a meeting summary with action items at the end.
+A meeting transcription tool for Windows, Apple Silicon Macs, and Android. Transcribe audio by speaker, listen back and correct the text, then generate meeting summaries with action items.
 
-The interface uses React and shadcn/ui, hosted by pywebview on Windows and Kotlin with the system WebView on Android. Speaker analysis runs locally; transcription and summaries use the DeepSeek API.
+The interface uses React and shadcn/ui, hosted by pywebview on desktop and Kotlin with the system WebView on Android. Speaker analysis runs locally. Transcription and summaries use the DeepSeek API.
 
 ## Tingji in 38 seconds
 
@@ -46,7 +46,7 @@ Listen to a segment, correct its text or speaker assignment, then mark it as rev
 ## Features
 
 - **Long recordings:** automatic segmentation, immediate saving of successful segments and resumable processing. Continuing a task skips segments already completed.
-- **Voice enhancement (Windows):** enable this optional setting when creating a task to reduce background noise and lift quieter speech locally. Transcription uses the enhanced audio. Speaker analysis and playback use the original audio.
+- **Voice enhancement (desktop)** reduces background noise and lifts quieter speech when enabled for a new task. Transcription uses the enhanced audio. Speaker analysis and playback use the original audio.
 - **Speaker review:** consistent speaker IDs throughout a recording, voice samples, editable names and corrections to text or speaker assignments.
 - **History management:** delete a task from the sidebar after confirmation. Its local transcript, corrections, summary and cache are removed; the original recording is preserved. Deletion is disabled while processing.
 - **Playback and exports:** jump to a segment for review; export TXT, Markdown, JSON, CSV or a segment timeline.
@@ -78,7 +78,30 @@ Download the [Tingji-2.3.0-android.4.apk](https://github.com/TonyZhang1996/tingj
 
 **Uninstalling Android deletes app-private data.** Keep separate copies of source recordings and export important text results first. The Windows installer continues to preserve its local data on uninstall.
 
-### Running from source
+### Local macOS build
+
+Run these commands from the repository root using native arm64 Python 3.11 on an Apple Silicon Mac.
+
+```sh
+python3.11 -m venv .runtime-macos
+.runtime-macos/bin/python -m pip install -r requirements_macos.txt
+.runtime-macos/bin/python scripts/macos/build_macos.py
+open work/macos/dist/Tingji.app
+```
+
+The build downloads and verifies FFmpeg and the CAM++ model. The ad hoc signed bundle contains the interface, Python runtime and offline speaker models. You can move it to Applications. Tasks and transcription results default to `~/Library/Application Support/Tingji`.
+
+### Connect Codex or another MCP client
+
+The macOS app includes a local stdio MCP server. Adjust the path to match the installed app bundle.
+
+```sh
+codex mcp add tingji -- "/Applications/Tingji.app/Contents/MacOS/Tingji" --mcp
+```
+
+Other local stdio clients can use the same executable and `--mcp` argument. Use `start_analysis` to analyze speakers offline, or `start_transcription` and `start_summary` to run the paid DeepSeek steps. Poll `get_job` using the returned `job_id`, and use `read_transcript` or `read_summary` to read saved results. The server uses the desktop app's output folder and DeepSeek key saved in the macOS Keychain.
+
+### Running from source (Windows)
 
 You need Windows, Python 3.11, Microsoft Edge WebView2, and `ffmpeg` and `ffprobe` available on `PATH`. Alternatively, place the FFmpeg executables in the project's `bin` directory.
 
@@ -107,7 +130,7 @@ Once the dependencies are configured, you can also use `启动工具.vbs`. Use `
 
 Choose a recording → specify the speaker count → analyze and name speakers using voice samples → enter a DeepSeek API key and transcribe → review the recording → summarize or export.
 
-Android 2.3.0-android.4 and the updated Windows source let you save, replace or clear your API key in Settings. Save it separately on each device. The Windows source uses the current user's DPAPI; Android uses Android Keystore for device-bound encryption. Encrypted credentials stay on the device, separate from settings, logs, tasks and exports. ASR is charged by uploaded audio and summaries incur separate text-model charges. See [DeepSeek's pricing documentation](https://api-docs.deepseek.com/quick_start/pricing/). Requests with an uncertain outcome are not automatically resubmitted, to avoid duplicate charges.
+Android 2.3.0-android.4, macOS, and the updated Windows source let you save, replace or clear your API key in Settings. Save it separately on each device. The Windows source uses the current user's DPAPI, macOS uses the system Keychain, and Android uses Android Keystore. Stored credentials stay on the device, separate from settings, logs, tasks and exports. ASR is charged by uploaded audio and summaries incur separate text-model charges. Requests with an uncertain outcome are not automatically resubmitted, to avoid duplicate charges. See [DeepSeek's pricing documentation](https://api-docs.deepseek.com/quick_start/pricing/).
 
 ## Privacy and limitations
 

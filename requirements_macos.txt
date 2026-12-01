@@ -1,0 +1,13 @@
+# Apple Silicon, CPython 3.11. macOS uses Cocoa and the CPU PyTorch wheels from PyPI.
+-r requirements_mcp.txt
+numpy==1.26.4
+onnxruntime==1.20.1
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+pyobjc-framework-Security==13.1
+pywebview==6.2.1
+scikit-learn==1.5.2
+scipy==1.13.1
+silero-vad==5.1.2
+torch==2.6.0
+torchaudio==2.6.0

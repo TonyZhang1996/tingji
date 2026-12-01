@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
+import sys
 import threading
 import time
 from typing import Callable
@@ -19,6 +21,7 @@ from .audio import AUDIO_PREPROCESS_VERSION, probe_audio
 from .engine import DIARIZATION_VERSION, WORKFLOW_VERSION, JobLock, MeetingJob, RunConfig, job_directory
 from .exports import atomic_json, export_transcript
 from .credential_store import CredentialStore, default_credential_path, validate_api_key
+from .runtime_paths import user_data_root
 from .summarization import (ATTRIBUTION_POLICY, DEFAULT_MODEL, PROMPT_VERSION, SummaryService,
                             render_markdown, speaker_catalog, validate_content)
 
@@ -65,9 +68,10 @@ def segment_id(turn: dict) -> str:
 class MeetingController:
     def __init__(self, app_dir: Path, *, settings_path: Path | None = None, job_factory=MeetingJob,
                  dialog_picker: Callable | None = None, opener: Callable | None = None,
-                 summary_factory=SummaryService, credential_store=None):
+                 summary_factory=SummaryService, credential_store=None, persist_settings: bool = True):
         self.app_dir = Path(app_dir).resolve()
         self.settings_path = Path(settings_path or self.app_dir / "settings.json")
+        self._persist_settings = persist_settings
         self.job_factory = job_factory
         self.summary_factory = summary_factory
         self._credential_store = credential_store if credential_store is not None else CredentialStore(default_credential_path(self.app_dir))
@@ -102,9 +106,12 @@ class MeetingController:
 
     @staticmethod
     def _system_open(path: Path):
-        if os.name != "nt":
-            raise RuntimeError("请在 Windows 桌面窗口中打开结果。")
-        os.startfile(str(path))
+        if os.name == "nt":
+            os.startfile(str(path))
+        elif sys.platform == "darwin":
+            subprocess.run(["/usr/bin/open", str(path)], check=True)
+        else:
+            raise RuntimeError("请在桌面窗口中打开结果。")
 
     def _validate_settings(self, data: dict) -> dict:
         allowed = {"num_speakers", "output_root", "hourly_price", "max_workers", "retry_uncertain"}
@@ -130,6 +137,10 @@ class MeetingController:
     def _ensure_idle(self):
         if self._task["running"]:
             raise ValueError("当前任务仍在运行，请先停止并等待保存完成。")
+
+    def _save_settings(self):
+        if self._persist_settings:
+            atomic_json(self.settings_path, self.settings)
 
     def _log(self, message: str):
         with self._lock:
@@ -395,12 +406,12 @@ class MeetingController:
             result.append(copied)
         return result
 
-    def _selected_payload(self):
-        if not self._selected or self._selected not in self._jobs:
+    def _job_payload(self, key):
+        path = self._jobs.get(key)
+        if path is None:
             return None
-        path = self._jobs[self._selected]
         analysis, checkpoint, transcript = self._metadata(path)
-        summary = self._job_summary(self._selected, path)
+        summary = self._job_summary(key, path)
         rows = self._rows(analysis, checkpoint, transcript)
         names = self._names(path) or transcript.get("speaker_names", {})
         annotations = self._annotations(path, analysis)
@@ -422,7 +433,7 @@ class MeetingController:
                 "complete": bool(rows) and all(row.get("state") == "done" for row in rows),
                 "estimated_cost_yuan": analysis.get("estimated_cost_yuan"),
                 "detected_speech_seconds": analysis.get("detected_speech_seconds", 0),
-                "ai_summary": self._summary_payload(self._selected, path, snapshot),
+                "ai_summary": self._summary_payload(key, path, snapshot),
                 "exports": {key: {"available": (path / filename).is_file()} for key, filename in EXPORT_FILES.items()}}
 
     def _summary_snapshot(self, path: Path, *, summary=None, rows=None):
@@ -592,16 +603,32 @@ class MeetingController:
             target = self._write_summary_markdown(path, report)
         self.opener(target)
 
-    def state(self):
+    def list_jobs(self):
         with self._lock:
             self._scan_jobs()
             summaries = [self._job_summary(key, path) for key, path in self._jobs.items() if path.is_dir()]
-            summaries.sort(key=lambda row: row["updated_at"], reverse=True)
+            return sorted(summaries, key=lambda row: row["updated_at"], reverse=True)
+
+    def read_job(self, job_id: str) -> tuple[dict, Path]:
+        with self._lock:
+            self._scan_jobs()
+            job = self._job_payload(job_id)
+            if job is None:
+                raise ValueError("未找到该听记任务，请先查询任务列表。")
+            return job, self._jobs[job_id]
+
+    def task_status(self):
+        with self._lock:
+            return dict(self._task)
+
+    def state(self):
+        with self._lock:
+            summaries = self.list_jobs()
             source = dict(self._source) if self._source else None
             if source:
                 source["audio_url"] = self.register_media(Path(source["path"]))
             return {"version": VERSION, "source": source, "settings": dict(self.settings), "jobs": summaries,
-                    "selected_job": self._selected_payload(), "task": dict(self._task), "logs": list(self._logs),
+                    "selected_job": self._job_payload(self._selected), "task": dict(self._task), "logs": list(self._logs),
                     "api_key_saved": self._credential_store.is_saved()}
 
     def _config(self, api_key: str):
@@ -613,18 +640,21 @@ class MeetingController:
                          retry_uncertain=self.settings["retry_uncertain"],
                          enhance_voice=self._source.get("enhance_voice", False))
 
-    def _start(self, analyze: bool, api_key: str = ""):
+    def start_recording(self, analyze: bool, api_key: str = "", *, expected_job_id: str | None = None) -> str:
         with self._lock:
             self._ensure_idle()
-            resolved_key = "" if analyze else self._resolve_api_key(api_key)
-            config = self._config(resolved_key)
+            config = self._config("")
             target = job_directory(config)
+            if expected_job_id is not None and target.resolve() != self._jobs.get(expected_job_id):
+                raise ValueError("原始录音或处理版本已变化。请按文件路径重新分析，以保留原任务。")
+            if not analyze:
+                config.api_key = self._resolve_api_key(api_key)
             config.speaker_names = self._names(target)
             self._selected = self._register_job(target)
             self._cancel = threading.Event()
             self._task = {"running": True, "stage": "preparing", "current": 0, "total": 0,
                           "message": "正在准备人物分析…" if analyze else "正在准备转写…", "cancel_requested": False}
-            atomic_json(self.settings_path, dict(self.settings))
+            self._save_settings()
             secret = config.api_key
             def safe(message):
                 message = str(message)
@@ -637,6 +667,8 @@ class MeetingController:
             def worker():
                 try:
                     job = self.job_factory(config, log=lambda message: self._log(safe(message)), progress=progress, cancel_event=self._cancel)
+                    if expected_job_id is not None and job.job_dir != target:
+                        raise ValueError("原始录音已变化。请按文件路径重新分析，以保留原任务。")
                     result = job.analyze_only() if analyze else job.run()
                     with self._lock:
                         self._selected = self._register_job(Path(result["job_dir"]))
@@ -655,6 +687,7 @@ class MeetingController:
                         self._scan_jobs()
             self._worker = threading.Thread(target=worker, daemon=True, name="meeting-desktop-job")
             self._worker.start()
+            return self._selected
 
     def _apply_review_exports(self, path: Path):
         analysis, checkpoint, transcript = self._metadata(path)
@@ -682,7 +715,7 @@ class MeetingController:
                 with self._lock:
                     self._ensure_idle()
                     self.settings = self._validate_settings({"output_root": str(selected)})
-                    atomic_json(self.settings_path, self.settings)
+                    self._save_settings()
                     self._scan_jobs()
 
     def dispatch(self, action: str, payload: dict | None = None):
@@ -709,18 +742,12 @@ class MeetingController:
         elif action == "open_summary":
             self.open_summary()
         elif action == "cancel":
-            with self._lock:
-                if self._task["running"] and self._task["stage"] == "summary":
-                    self.cancel_summary()
-                else:
-                    self._cancel.set()
-                    if self._task["running"]:
-                        self._task.update(cancel_requested=True, message="正在停止；已发出的请求返回后会保存进度。")
+            self.cancel()
         elif action == "config":
             with self._lock:
                 self._ensure_idle()
                 self.settings = self._validate_settings(payload)
-                atomic_json(self.settings_path, self.settings)
+                self._save_settings()
                 self._scan_jobs()
         elif action == "set_voice_enhancement":
             if set(payload) != {"enhance_voice"} or not isinstance(payload["enhance_voice"], bool):
@@ -743,7 +770,7 @@ class MeetingController:
                 with self._lock:
                     self._ensure_idle()
                     self.settings = self._validate_settings({"retry_uncertain": payload["retry_uncertain"]})
-            self._start(action == "analyze", payload.get("api_key", ""))
+            self.start_recording(action == "analyze", payload.get("api_key", ""))
         elif action in ("speaker_names", "segment_review"):
             with self._lock:
                 self._ensure_idle()
@@ -795,9 +822,28 @@ class MeetingController:
             raise ValueError("不支持的操作。")
         return self.state()
 
+    def cancel(self):
+        with self._lock:
+            if self._task["running"] and self._task["stage"] == "summary":
+                self.cancel_summary()
+            else:
+                self._cancel.set()
+                if self._task["running"]:
+                    self._task.update(cancel_requested=True, message="正在停止；已发出的请求返回后会保存进度。")
+
     def close(self, timeout: float | None = None):
-        self.dispatch("cancel")
+        self.cancel()
         worker = self._worker
         if worker and worker.is_alive():
             worker.join(timeout)
+
+
+def create_app_controller(*, persist_settings: bool = True) -> MeetingController:
+    data_dir = user_data_root()
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    credentials = None
+    if sys.platform == "darwin":
+        from .credential_store import MacKeychainCredentialStore
+        credentials = MacKeychainCredentialStore()
+    return MeetingController(data_dir, credential_store=credentials, persist_settings=persist_settings)
 

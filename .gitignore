@@ -8,6 +8,8 @@
 !/app.py
 !/desktop.py
 !/requirements_desktop.txt
+!/requirements_macos.txt
+!/requirements_mcp.txt
 !/requirements_windows.txt
 !/启动工具.cmd
 !/启动工具.vbs
@@ -24,6 +26,10 @@
 !/scripts/
 /scripts/*
 !/scripts/check_publish.py
+!/scripts/macos/
+/scripts/macos/*
+!/scripts/macos/build_macos.py
+!/scripts/macos/tingji.spec
 !/scripts/windows/
 /scripts/windows/*
 !/scripts/windows/README.md
